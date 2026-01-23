@@ -1,0 +1,84 @@
+version: "3.8"
+
+services:
+  # 1. БАЗА ДАННЫХ (PostgreSQL)
+  db:
+    image: postgres:15
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - ./data_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # 2. REDIS (Хранилище сессий и очередей)
+  redis:
+    image: redis:6.2-alpine
+    restart: always
+
+  # 3. ГЕНЕРАТОР (Твой Python-скрипт)
+  generator:
+    build: ./generator
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # 4. REDASH SERVER (Веб-интерфейс)
+  redash:
+    image: redash/redash:25.8.0
+    restart: always
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    ports:
+      - "80:5000"
+    environment:
+      PYTHONUNBUFFERED: 1
+      REDASH_DATABASE_URL: "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db/${POSTGRES_DB}"
+      REDASH_REDIS_URL: "redis://redis:6379/0"
+      REDASH_COOKIE_SECRET: ${REDASH_COOKIE_SECRET}
+      REDASH_SECRET_KEY: ${REDASH_SECRET_KEY}
+      REDASH_LOG_LEVEL: "INFO"
+
+  # 5. REDASH WORKER (Выполнение SQL-запросов)
+  worker:
+    image: redash/redash:25.8.0
+    restart: always
+    command: worker
+    depends_on:
+      - redash
+    environment:
+      REDASH_DATABASE_URL: "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db/${POSTGRES_DB}"
+      REDASH_REDIS_URL: "redis://redis:6379/0"
+      REDASH_COOKIE_SECRET: ${REDASH_COOKIE_SECRET}
+      REDASH_SECRET_KEY: ${REDASH_SECRET_KEY}
+
+  # 6. REDASH SCHEDULER (Планировщик обновлений графиков)
+  scheduler:
+    image: redash/redash:25.8.0
+    restart: always
+    command: scheduler
+    depends_on:
+      - redash
+    environment:
+      REDASH_DATABASE_URL: "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db/${POSTGRES_DB}"
+      REDASH_REDIS_URL: "redis://redis:6379/0"
+      REDASH_COOKIE_SECRET: ${REDASH_COOKIE_SECRET}
+      REDASH_SECRET_KEY: ${REDASH_SECRET_KEY}
+
+volumes:
+  data_postgres:

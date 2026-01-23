@@ -1,3 +1,12 @@
+# --- Database ---
 POSTGRES_USER=
 POSTGRES_PASSWORD=
 POSTGRES_DB=
+
+# --- Redash Security ---
+REDASH_COOKIE_SECRET=
+REDASH_SECRET_KEY=
+
+# --- Infrastructure ---
+REDASH_REDIS_URL=redis://redis:6379/0
+REDASH_LOG_LEVEL=INFO

@@ -5,10 +5,10 @@ from sqlalchemy import create_engine, text
 from faker import Faker
 from datetime import datetime
 
-# Настройки подключения
+# Настройки подключения (DEMO_DB — БД схемы магазина)
 DB_USER = os.getenv('POSTGRES_USER', 'user')
 DB_PASS = os.getenv('POSTGRES_PASSWORD', 'pass')
-DB_NAME = os.getenv('POSTGRES_DB', 'analytics_db')
+DB_NAME = os.getenv('POSTGRES_DB', 'analytics_db')  # docker-compose передаёт DEMO_DB в POSTGRES_DB
 DB_HOST = 'db'
 
 engine = create_engine(f'postgresql://{DB_USER}:{DB_PASS}@{DB_HOST}/{DB_NAME}')
@@ -83,19 +83,16 @@ def add_random_order_and_review(conn):
     print(f"[{now.strftime('%H:%M:%S')}] Новый заказ №{order_id} и отзыв добавлены.")
 
 if __name__ == "__main__":
-    time.sleep(10) # Ждем БД
-    
+    time.sleep(10)  # Ждём БД
     with engine.connect() as connection:
         # Шаг 1: Один раз заполняем справочники
         setup_static_data(connection)
-        
         # Шаг 2: Бесконечный цикл генерации
         print("Запуск потоковой генерации заказов...")
         while True:
             try:
                 add_random_order_and_review(connection)
-                # Ждем 10 секунд перед следующим заказом
-                time.sleep(10) 
+                time.sleep(10)  # Пауза перед следующим заказом
             except Exception as e:
                 print(f"Ошибка: {e}")
                 time.sleep(5)

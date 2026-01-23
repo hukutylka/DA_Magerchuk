@@ -62,8 +62,8 @@ def add_random_order_and_review(conn):
     p_id = random.choice(pvz_ids)
     now = datetime.now()
     
-    res = conn.execute(text("INSERT INTO orders (\"clientID\", \"PVZID\", date) VALUES (:c, :p, :d) RETURNING id"),
-                 {"c": c_id, "p": p_id, "d": now})
+    res = conn.execute(text("INSERT INTO orders (\"clientID\", \"PVZID\", \"date\") VALUES (:c, :p, :d) RETURNING id"
+), {"c": c_id, "p": p_id, "d": now})
     order_id = res.fetchone()[0]
 
     # Добавляем товары в заказ

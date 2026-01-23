@@ -1,84 +1,128 @@
-version: "3.8"
+version: "3.9"
 
 services:
-  # 1. БАЗА ДАННЫХ (PostgreSQL)
   db:
-    image: postgres:15
-    restart: always
+    image: postgres:16
+    container_name: demo-postgres
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_DB: ${DEMO_DB}
+    ports:
+      - "5432:5432"
     volumes:
-      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql
-      - ./data_postgres:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/10-init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
-      timeout: 5s
-      retries: 5
+      timeout: 3s
+      retries: 30
 
-  # 2. REDIS (Хранилище сессий и очередей)
   redis:
-    image: redis:6.2-alpine
-    restart: always
+    image: redis:7-alpine
+    container_name: redash-redis
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
 
-  # 3. ГЕНЕРАТОР (Твой Python-скрипт)
-  generator:
-    build: ./generator
-    restart: always
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
-    depends_on:
-      db:
-        condition: service_healthy
-
-  # 4. REDASH SERVER (Веб-интерфейс)
-  redash:
-    image: redash/redash:25.8.0
-    restart: always
+  # Одноразовая инициализация Redash БД – без ручных команд
+  # Важно: create_db нельзя гонять повторно на существующей БД (есть риск "stamping" без миграций),
+  # поэтому ставим маркер-файл в отдельный volume. :contentReference[oaicite:3]{index=3}
+  redash-init:
+    image: redash/redash:10.1.0.b50633
+    container_name: redash-init
     depends_on:
       db:
         condition: service_healthy
       redis:
-        condition: service_started
+        condition: service_healthy
+    environment:
+      REDASH_COOKIE_SECRET: ${REDASH_COOKIE_SECRET}
+      REDASH_SECRET_KEY: ${REDASH_SECRET_KEY}
+      REDASH_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${REDASH_DB}
+      REDASH_REDIS_URL: redis://redis:6379/0
+      REDASH_LOG_LEVEL: INFO
+    volumes:
+      - redash_init:/init
+    entrypoint: ["/bin/bash", "-lc"]
+    command: >
+      '
+      if [ ! -f /init/.db_created ]; then
+        /app/bin/docker-entrypoint create_db;
+        touch /init/.db_created;
+      fi
+      '
+    restart: "no"
+
+  redash-server:
+    image: redash/redash:10.1.0.b50633
+    container_name: redash-server
+    depends_on:
+      redash-init:
+        condition: service_completed_successfully
+    environment:
+      REDASH_COOKIE_SECRET: ${REDASH_COOKIE_SECRET}
+      REDASH_SECRET_KEY: ${REDASH_SECRET_KEY}
+      REDASH_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${REDASH_DB}
+      REDASH_REDIS_URL: redis://redis:6379/0
+      REDASH_LOG_LEVEL: INFO
     ports:
-      - "80:5000"
-    environment:
-      PYTHONUNBUFFERED: 1
-      REDASH_DATABASE_URL: "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db/${POSTGRES_DB}"
-      REDASH_REDIS_URL: "redis://redis:6379/0"
-      REDASH_COOKIE_SECRET: ${REDASH_COOKIE_SECRET}
-      REDASH_SECRET_KEY: ${REDASH_SECRET_KEY}
-      REDASH_LOG_LEVEL: "INFO"
+      - "5000:5000"
+    restart: unless-stopped
 
-  # 5. REDASH WORKER (Выполнение SQL-запросов)
-  worker:
-    image: redash/redash:25.8.0
-    restart: always
-    command: worker
+  redash-scheduler:
+    image: redash/redash:10.1.0.b50633
+    container_name: redash-scheduler
     depends_on:
-      - redash
-    environment:
-      REDASH_DATABASE_URL: "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db/${POSTGRES_DB}"
-      REDASH_REDIS_URL: "redis://redis:6379/0"
-      REDASH_COOKIE_SECRET: ${REDASH_COOKIE_SECRET}
-      REDASH_SECRET_KEY: ${REDASH_SECRET_KEY}
-
-  # 6. REDASH SCHEDULER (Планировщик обновлений графиков)
-  scheduler:
-    image: redash/redash:25.8.0
-    restart: always
+      redash-server:
+        condition: service_started
     command: scheduler
-    depends_on:
-      - redash
     environment:
-      REDASH_DATABASE_URL: "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db/${POSTGRES_DB}"
-      REDASH_REDIS_URL: "redis://redis:6379/0"
       REDASH_COOKIE_SECRET: ${REDASH_COOKIE_SECRET}
       REDASH_SECRET_KEY: ${REDASH_SECRET_KEY}
+      REDASH_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${REDASH_DB}
+      REDASH_REDIS_URL: redis://redis:6379/0
+      REDASH_LOG_LEVEL: INFO
+      QUEUES: celery
+      WORKERS_COUNT: "1"
+    restart: unless-stopped
+
+  redash-worker:
+    image: redash/redash:10.1.0.b50633
+    container_name: redash-worker
+    depends_on:
+      redash-server:
+        condition: service_started
+    command: worker
+    environment:
+      REDASH_COOKIE_SECRET: ${REDASH_COOKIE_SECRET}
+      REDASH_SECRET_KEY: ${REDASH_SECRET_KEY}
+      REDASH_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${REDASH_DB}
+      REDASH_REDIS_URL: redis://redis:6379/0
+      REDASH_LOG_LEVEL: INFO
+      QUEUES: "queries,scheduled_queries,schemas,periodic,emails,default"
+      WORKERS_COUNT: "2"
+    restart: unless-stopped
+
+  generator:
+    build:
+      context: ./generator
+    container_name: demo-generator
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${DEMO_DB}
+      PYTHONUNBUFFERED: "1"
+    restart: unless-stopped
 
 volumes:
-  data_postgres:
+  postgres_data:
+  redash_init:

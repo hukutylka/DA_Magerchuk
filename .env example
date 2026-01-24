@@ -1,0 +1,17 @@
+# --- Database (PostgreSQL) ---
+POSTGRES_USER=user
+POSTGRES_PASSWORD=pass
+
+# БД для схемы магазина (таблицы brand, clients, orders и т.д.); генератор пишет сюда
+DEMO_DB=analytics_db
+
+# БД для метаданных Redash (пользователи, запросы); создаётся в 00-create-redash.sql
+REDASH_DB=redash
+
+# --- Redash Security (обязательно сменить в проде) ---
+REDASH_COOKIE_SECRET=change-me-cookie-secret-32-chars!!
+REDASH_SECRET_KEY=change-me-secret-key-32-chars!!
+
+# --- Infrastructure ---
+REDASH_REDIS_URL=redis://redis:6379/0
+REDASH_LOG_LEVEL=INFO
